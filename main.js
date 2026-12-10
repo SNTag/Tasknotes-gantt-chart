@@ -27,7 +27,7 @@ __export(main_exports, {
   default: () => TasknotesGanttPlugin
 });
 module.exports = __toCommonJS(main_exports);
-var import_obsidian4 = require("obsidian");
+var import_obsidian5 = require("obsidian");
 
 // src/settings.ts
 var ZOOM_PX_PER_DAY = {
@@ -48,7 +48,9 @@ var DEFAULT_SETTINGS = {
   groupByProject: true,
   maxDepth: 3,
   showCompleted: true,
-  includeInlineTasks: true
+  includeInlineTasks: true,
+  statusStyles: [],
+  autoColorStatuses: true
 };
 function splitFieldList(value) {
   return value.split(",").map((s) => s.trim()).filter((s) => s.length > 0);
@@ -56,6 +58,150 @@ function splitFieldList(value) {
 
 // src/settingsTab.ts
 var import_obsidian = require("obsidian");
+
+// src/tasknotesData.ts
+function tasknotesSettings(app) {
+  var _a, _b;
+  const registry = app.plugins;
+  const tn = (_a = registry == null ? void 0 : registry.plugins) == null ? void 0 : _a.tasknotes;
+  return (_b = tn == null ? void 0 : tn.settings) != null ? _b : null;
+}
+function buildStatusColorMap(app) {
+  var _a;
+  const map = /* @__PURE__ */ new Map();
+  const settings = tasknotesSettings(app);
+  const statuses = (_a = settings == null ? void 0 : settings.customStatuses) != null ? _a : [];
+  for (const st of statuses) {
+    if ((st == null ? void 0 : st.value) && (st == null ? void 0 : st.color)) map.set(String(st.value).toLowerCase(), String(st.color));
+  }
+  return map;
+}
+var NAME_SYMBOLS = {
+  highest: "\u23EB",
+  urgent: "\u23EB",
+  critical: "\u23EB",
+  high: "\u{1F53A}",
+  important: "\u{1F53A}",
+  medium: "\u{1F538}",
+  normal: "\u{1F538}",
+  moderate: "\u{1F538}",
+  low: "\u{1F53B}",
+  lowest: "\u23EC",
+  trivial: "\u23EC"
+};
+var SYMBOL_LADDER = ["\u23EB", "\u{1F53A}", "\u{1F538}", "\u{1F53B}", "\u23EC"];
+function buildPriorityMap(app) {
+  var _a;
+  const map = /* @__PURE__ */ new Map();
+  const settings = tasknotesSettings(app);
+  const priorities = (_a = settings == null ? void 0 : settings.customPriorities) != null ? _a : [];
+  const weights = priorities.map((p) => typeof p.weight === "number" ? p.weight : null).filter((w) => w != null).sort((a, b) => a - b);
+  const minW = weights[0];
+  const maxW = weights[weights.length - 1];
+  for (const p of priorities) {
+    if (!(p == null ? void 0 : p.value)) continue;
+    const key = String(p.value).toLowerCase();
+    let symbol = NAME_SYMBOLS[key];
+    if (!symbol && typeof p.weight === "number" && minW != null && maxW != null && maxW > minW) {
+      const ratio = (p.weight - minW) / (maxW - minW);
+      const idx = Math.round((1 - ratio) * (SYMBOL_LADDER.length - 1));
+      symbol = SYMBOL_LADDER[idx];
+    }
+    map.set(key, { symbol: symbol != null ? symbol : "", color: p.color });
+  }
+  return map;
+}
+function priorityVisual(priority, map) {
+  var _a;
+  const key = priority.toLowerCase().trim();
+  if (!key) return { symbol: "" };
+  const fromConfig = map.get(key);
+  if (fromConfig) return fromConfig;
+  return { symbol: (_a = NAME_SYMBOLS[key]) != null ? _a : "" };
+}
+function tasknotesStatuses(app) {
+  var _a, _b;
+  const statuses = (_b = (_a = tasknotesSettings(app)) == null ? void 0 : _a.customStatuses) != null ? _b : [];
+  return statuses.filter((st) => st == null ? void 0 : st.value).slice().sort((a, b) => {
+    var _a2, _b2;
+    return ((_a2 = a.order) != null ? _a2 : 0) - ((_b2 = b.order) != null ? _b2 : 0);
+  }).map((st) => ({
+    value: String(st.value),
+    label: String(st.label || st.value),
+    color: st.color,
+    isCompleted: st.isCompleted === true
+  }));
+}
+function tasknotesPriorities(app) {
+  var _a, _b;
+  const priorities = (_b = (_a = tasknotesSettings(app)) == null ? void 0 : _a.customPriorities) != null ? _b : [];
+  return priorities.filter((p) => p == null ? void 0 : p.value).slice().sort((a, b) => {
+    var _a2, _b2;
+    return ((_a2 = b.weight) != null ? _a2 : 0) - ((_b2 = a.weight) != null ? _b2 : 0);
+  }).map((p) => ({ value: String(p.value), label: String(p.label || p.value), color: p.color }));
+}
+function tasknotesField(app, field) {
+  var _a;
+  const mapping = (_a = tasknotesSettings(app)) == null ? void 0 : _a.fieldMapping;
+  const mapped = mapping == null ? void 0 : mapping[field];
+  return typeof mapped === "string" && mapped.trim() ? mapped : field;
+}
+
+// src/statusStyle.ts
+var AUTO_PALETTE = [
+  "var(--color-purple)",
+  "var(--color-orange)",
+  "var(--color-cyan)",
+  "var(--color-pink)",
+  "var(--color-yellow)"
+];
+function buildStatusAppearance(app, settings) {
+  var _a;
+  const rules = /* @__PURE__ */ new Map();
+  for (const rule of settings.statusStyles) {
+    const key = rule.status.trim().toLowerCase();
+    if (key) rules.set(key, { color: rule.color || void 0, pattern: (_a = rule.pattern) != null ? _a : "solid" });
+  }
+  const tasknotesColors = buildStatusColorMap(app);
+  return (status, kind) => {
+    const key = status.trim().toLowerCase();
+    const rule = rules.get(key);
+    if (rule) return rule;
+    const color = tasknotesColors.get(key);
+    if (color) return { color, pattern: "solid" };
+    if (settings.autoColorStatuses && kind === "other" && key) {
+      return { color: AUTO_PALETTE[hash(key) % AUTO_PALETTE.length], pattern: "solid" };
+    }
+    return { pattern: "solid" };
+  };
+}
+function hash(s) {
+  let h = 0;
+  for (let i = 0; i < s.length; i++) h = h * 31 + s.charCodeAt(i) >>> 0;
+  return h;
+}
+function applyBarAppearance(el, look, fill) {
+  const color = fill != null ? fill : look.color;
+  if (look.pattern === "outline") {
+    el.addClass("tg-bar-outline");
+    if (color) el.style.borderColor = color;
+    return;
+  }
+  if (color) {
+    el.addClass("tg-bar-colored");
+    el.style.backgroundColor = color;
+  }
+  if (look.pattern === "striped") el.addClass("tg-bar-striped");
+}
+function applyPillAppearance(el, look) {
+  if (!look.color) return;
+  el.addClass("tg-status-pill-colored");
+  el.style.setProperty("--tg-pill-color", look.color);
+  if (look.pattern === "outline") el.addClass("tg-pill-outline");
+  if (look.pattern === "striped") el.addClass("tg-pill-striped");
+}
+
+// src/settingsTab.ts
 var TasknotesGanttSettingTab = class extends import_obsidian.PluginSettingTab {
   constructor(app, plugin) {
     super(app, plugin);
@@ -110,6 +256,7 @@ var TasknotesGanttSettingTab = class extends import_obsidian.PluginSettingTab {
         await this.plugin.saveSettings();
       })
     );
+    this.displayStatusAppearance(containerEl);
     new import_obsidian.Setting(containerEl).setName("View defaults").setHeading();
     new import_obsidian.Setting(containerEl).setName("Default zoom").addDropdown(
       (dropdown) => dropdown.addOptions({ day: "Day", week: "Week", month: "Month" }).setValue(this.plugin.settings.defaultZoom).onChange(async (value) => {
@@ -143,6 +290,93 @@ var TasknotesGanttSettingTab = class extends import_obsidian.PluginSettingTab {
       (toggle) => toggle.setValue(this.plugin.settings.includeInlineTasks).onChange(async (value) => {
         this.plugin.settings.includeInlineTasks = value;
         await this.plugin.saveSettings();
+      })
+    );
+  }
+  /** Per-status color and bar pattern rules, with a live preview of each. */
+  displayStatusAppearance(containerEl) {
+    const settings = this.plugin.settings;
+    new import_obsidian.Setting(containerEl).setName("Status appearance").setDesc(
+      "Give a status its own color and bar pattern. A rule here wins over the status color set in TaskNotes."
+    ).setHeading();
+    new import_obsidian.Setting(containerEl).setName("Auto-color custom statuses").setDesc(
+      "Statuses with no color from a rule or from TaskNotes get a distinct color of their own instead of plain gray."
+    ).addToggle(
+      (toggle) => toggle.setValue(settings.autoColorStatuses).onChange(async (value) => {
+        settings.autoColorStatuses = value;
+        await this.plugin.saveSettings();
+      })
+    );
+    const patterns = {
+      solid: "Solid",
+      striped: "Striped",
+      outline: "Outline"
+    };
+    settings.statusStyles.forEach((rule, index) => {
+      const setting = new import_obsidian.Setting(containerEl).setClass("tg-status-rule");
+      const preview = setting.nameEl.createDiv({ cls: "tg-status-preview" });
+      const drawPreview = () => {
+        preview.empty();
+        const bar = preview.createDiv({ cls: "tg-bar tg-status-other tg-preview-bar" });
+        applyBarAppearance(bar, rule);
+        const pill = preview.createSpan({
+          cls: "tg-status-pill tg-status-other",
+          text: rule.status || "status"
+        });
+        applyPillAppearance(pill, rule);
+      };
+      drawPreview();
+      const save = async () => {
+        drawPreview();
+        await this.plugin.saveSettings();
+      };
+      setting.addText(
+        (text) => text.setPlaceholder("status value").setValue(rule.status).onChange(async (value) => {
+          rule.status = value.trim();
+          await save();
+        })
+      ).addColorPicker(
+        (picker) => picker.setValue(rule.color).onChange(async (value) => {
+          rule.color = value;
+          await save();
+        })
+      ).addDropdown(
+        (dropdown) => dropdown.addOptions(patterns).setValue(rule.pattern).onChange(async (value) => {
+          rule.pattern = value;
+          await save();
+        })
+      ).addExtraButton(
+        (button) => button.setIcon("trash").setTooltip("Remove").onClick(async () => {
+          settings.statusStyles.splice(index, 1);
+          await this.plugin.saveSettings();
+          this.display();
+        })
+      );
+    });
+    new import_obsidian.Setting(containerEl).addButton(
+      (button) => button.setButtonText("Add status").onClick(async () => {
+        settings.statusStyles.push({ status: "", color: "#8a5cf5", pattern: "solid" });
+        await this.plugin.saveSettings();
+        this.display();
+      })
+    ).addButton(
+      (button) => button.setButtonText("Add statuses from TaskNotes").setTooltip("Adds a rule for each TaskNotes status that doesn't have one yet, starting from its TaskNotes color.").onClick(async () => {
+        const have = new Set(settings.statusStyles.map((r) => r.status.toLowerCase()));
+        const added = tasknotesStatuses(this.app).filter((st) => !have.has(st.value.toLowerCase())).map((st) => {
+          var _a;
+          return {
+            status: st.value,
+            color: (_a = st.color) != null ? _a : "#888888",
+            pattern: "solid"
+          };
+        });
+        if (added.length === 0) {
+          new import_obsidian.Notice("No new TaskNotes statuses to add.");
+          return;
+        }
+        settings.statusStyles.push(...added);
+        await this.plugin.saveSettings();
+        this.display();
       })
     );
   }
@@ -475,68 +709,11 @@ function monthsAgo(from, months) {
   return new Date(target.getFullYear(), target.getMonth(), Math.min(from.getDate(), lastDay));
 }
 
-// src/tasknotesData.ts
-function tasknotesSettings(app) {
-  var _a, _b;
-  const registry = app.plugins;
-  const tn = (_a = registry == null ? void 0 : registry.plugins) == null ? void 0 : _a.tasknotes;
-  return (_b = tn == null ? void 0 : tn.settings) != null ? _b : null;
-}
-function buildStatusColorMap(app) {
-  var _a;
-  const map = /* @__PURE__ */ new Map();
-  const settings = tasknotesSettings(app);
-  const statuses = (_a = settings == null ? void 0 : settings.customStatuses) != null ? _a : [];
-  for (const st of statuses) {
-    if ((st == null ? void 0 : st.value) && (st == null ? void 0 : st.color)) map.set(String(st.value).toLowerCase(), String(st.color));
-  }
-  return map;
-}
-var NAME_SYMBOLS = {
-  highest: "\u23EB",
-  urgent: "\u23EB",
-  critical: "\u23EB",
-  high: "\u{1F53A}",
-  important: "\u{1F53A}",
-  medium: "\u{1F538}",
-  normal: "\u{1F538}",
-  moderate: "\u{1F538}",
-  low: "\u{1F53B}",
-  lowest: "\u23EC",
-  trivial: "\u23EC"
-};
-var SYMBOL_LADDER = ["\u23EB", "\u{1F53A}", "\u{1F538}", "\u{1F53B}", "\u23EC"];
-function buildPriorityMap(app) {
-  var _a;
-  const map = /* @__PURE__ */ new Map();
-  const settings = tasknotesSettings(app);
-  const priorities = (_a = settings == null ? void 0 : settings.customPriorities) != null ? _a : [];
-  const weights = priorities.map((p) => typeof p.weight === "number" ? p.weight : null).filter((w) => w != null).sort((a, b) => a - b);
-  const minW = weights[0];
-  const maxW = weights[weights.length - 1];
-  for (const p of priorities) {
-    if (!(p == null ? void 0 : p.value)) continue;
-    const key = String(p.value).toLowerCase();
-    let symbol = NAME_SYMBOLS[key];
-    if (!symbol && typeof p.weight === "number" && minW != null && maxW != null && maxW > minW) {
-      const ratio = (p.weight - minW) / (maxW - minW);
-      const idx = Math.round((1 - ratio) * (SYMBOL_LADDER.length - 1));
-      symbol = SYMBOL_LADDER[idx];
-    }
-    map.set(key, { symbol: symbol != null ? symbol : "", color: p.color });
-  }
-  return map;
-}
-function priorityVisual(priority, map) {
-  var _a;
-  const key = priority.toLowerCase().trim();
-  if (!key) return { symbol: "" };
-  const fromConfig = map.get(key);
-  if (fromConfig) return fromConfig;
-  return { symbol: (_a = NAME_SYMBOLS[key]) != null ? _a : "" };
-}
-
 // src/render.ts
+var chartHooks = {};
+function setChartHooks(hooks) {
+  chartHooks = hooks;
+}
 var GROUP_PALETTE = [
   "var(--color-blue)",
   "var(--color-orange)",
@@ -607,7 +784,7 @@ function renderGantt(app, containerEl, allTasks, opts) {
   });
 }
 function renderGroupedGantt(app, containerEl, groups, opts) {
-  var _a, _b;
+  var _a, _b, _c, _d;
   containerEl.empty();
   containerEl.addClass("tg-container");
   const tasks = groups.flatMap((g) => g.tasks);
@@ -621,7 +798,7 @@ function renderGroupedGantt(app, containerEl, groups, opts) {
   const { pxPerDay, columns } = opts;
   const metaWidth = columns.reduce((sum, c) => sum + c.width, 0);
   const today = startOfDay(/* @__PURE__ */ new Date());
-  const statusColors = buildStatusColorMap(app);
+  const statusAppearance = (_c = (_b = chartHooks.statusAppearance) == null ? void 0 : _b.call(chartHooks, app)) != null ? _c : () => ({ pattern: "solid" });
   const priorityMap = buildPriorityMap(app);
   let min = tasks[0].start;
   let max = tasks[0].end;
@@ -652,7 +829,7 @@ function renderGroupedGantt(app, containerEl, groups, opts) {
       const groupMeta = groupRow.createDiv({ cls: "tg-meta" });
       groupMeta.style.width = `${metaWidth}px`;
       const nameCell = groupMeta.createDiv({ cls: "tg-cell tg-group-name" });
-      nameCell.style.paddingLeft = `${8 + ((_b = group.depth) != null ? _b : 0) * 20}px`;
+      nameCell.style.paddingLeft = `${8 + ((_d = group.depth) != null ? _d : 0) * 20}px`;
       if (group.color) {
         const dot = nameCell.createSpan({ cls: "tg-group-dot" });
         dot.style.background = group.color;
@@ -681,7 +858,7 @@ function renderGroupedGantt(app, containerEl, groups, opts) {
       renderTaskRow(app, table, task, columns, rangeStart, today, pxPerDay, timelineWidth, {
         depthColor: group.color,
         barColor: opts.barsByGroup ? group.color : void 0,
-        statusColors,
+        statusAppearance,
         priorityMap
       });
     }
@@ -720,7 +897,7 @@ function renderTimeScale(el, rangeStart, totalDays, pxPerDay) {
   }
 }
 function renderTaskRow(app, table, task, columns, rangeStart, today, pxPerDay, timelineWidth, visuals) {
-  var _a, _b;
+  var _a;
   const row = table.createDiv({ cls: "tg-row tg-task" });
   if (visuals.depthColor) {
     row.addClass("tg-has-depth");
@@ -728,6 +905,14 @@ function renderTaskRow(app, table, task, columns, rangeStart, today, pxPerDay, t
   }
   if (task.kind === "inline") row.addClass("tg-inline");
   const prio = priorityVisual(task.priority, visuals.priorityMap);
+  const look = visuals.statusAppearance(task.status, task.statusKind);
+  const onContextMenu = chartHooks.onTaskContextMenu;
+  if (onContextMenu) {
+    row.addEventListener("contextmenu", (evt) => {
+      evt.preventDefault();
+      onContextMenu(task, evt);
+    });
+  }
   const openTask = (evt) => {
     const mod = evt.ctrlKey || evt.metaKey;
     if (task.kind === "inline" && task.line != null) {
@@ -757,10 +942,11 @@ function renderTaskRow(app, table, task, columns, rangeStart, today, pxPerDay, t
         openTask(evt);
       });
     } else if (col.kind === "status") {
-      cell.createSpan({
+      const pill = cell.createSpan({
         cls: `tg-status-pill tg-status-${task.statusKind}`,
         text: col.value(task)
       });
+      applyPillAppearance(pill, look);
     } else {
       cell.setText(col.value(task));
     }
@@ -777,11 +963,7 @@ function renderTaskRow(app, table, task, columns, rangeStart, today, pxPerDay, t
   });
   bar.style.left = `${left}px`;
   bar.style.width = `${width}px`;
-  const barColor = (_a = visuals.barColor) != null ? _a : visuals.statusColors.get(task.status.toLowerCase());
-  if (barColor) {
-    bar.addClass("tg-bar-colored");
-    bar.style.background = barColor;
-  }
+  applyBarAppearance(bar, look, visuals.barColor);
   bar.setAttr(
     "aria-label",
     `${task.title}
@@ -789,7 +971,7 @@ ${formatDate(task.start)} \u2192 ${formatDate(task.end)}${task.endInferred ? " (
 Status: ${task.status || "open"}${task.priority ? `
 Priority: ${task.priority}` : ""}`
   );
-  bar.setAttr("title", (_b = bar.getAttr("aria-label")) != null ? _b : "");
+  bar.setAttr("title", (_a = bar.getAttr("aria-label")) != null ? _a : "");
   if (width >= 60) {
     bar.createSpan({ cls: "tg-bar-label", text: task.title });
   }
@@ -1020,6 +1202,10 @@ var GanttBasesView = class extends import_obsidian3.BasesView {
     this.type = GANTT_BASES_VIEW_ID;
     this.plugin = plugin;
     this.rootEl = containerEl.createDiv({ cls: "tg-chart tg-bases" });
+    plugin.basesViews.add(this);
+  }
+  onunload() {
+    this.plugin.basesViews.delete(this);
   }
   onDataUpdated() {
     const parent = this.parentNote();
@@ -1231,14 +1417,305 @@ function ganttBasesOptions() {
   ];
 }
 
+// src/taskMenu.ts
+var import_obsidian4 = require("obsidian");
+function showTaskMenu(app, settings, task, evt) {
+  var _a, _b;
+  const menu = new import_obsidian4.Menu();
+  if (task.kind === "inline") {
+    addOpenItems(menu, app, task);
+    menu.showAtMouseEvent(evt);
+    return;
+  }
+  const file = task.file;
+  const fm = (_b = (_a = app.metadataCache.getFileCache(file)) == null ? void 0 : _a.frontmatter) != null ? _b : {};
+  const recurring = fm[tasknotesField(app, "recurrence")] != null;
+  let statuses = statusOptions(app, settings, task.status);
+  if (recurring) statuses = statuses.filter((s) => !s.isCompleted || sameValue(s.value, task.status));
+  addChoiceItem(menu, app, {
+    title: `Status: ${task.status || "none"}`,
+    icon: "circle-dot",
+    options: statuses,
+    current: task.status,
+    onPick: (opt) => void setStatus(app, settings, file, opt)
+  });
+  const priorities = priorityOptions(app, task.priority);
+  addChoiceItem(menu, app, {
+    title: `Priority: ${task.priority || "none"}`,
+    icon: "flag",
+    options: priorities,
+    current: task.priority,
+    onPick: (opt) => void setField(app, file, tasknotesField(app, "priority"), opt.value || null)
+  });
+  menu.addSeparator();
+  for (const [field, label, icon] of [
+    ["scheduled", "Scheduled", "calendar-clock"],
+    ["due", "Due", "calendar-check"]
+  ]) {
+    const key = tasknotesField(app, field);
+    const current = fm[key] != null ? String(fm[key]) : "";
+    menu.addItem(
+      (item) => item.setTitle(`${label}: ${current ? current.slice(0, 10) : "not set"}`).setIcon(icon).onClick(
+        () => new DateModal(
+          app,
+          `${label} date`,
+          current,
+          (value) => void setField(app, file, key, value)
+        ).open()
+      )
+    );
+  }
+  menu.addItem(
+    (item) => item.setTitle("Edit properties\u2026").setIcon("pencil").onClick(() => new PropertiesModal(app, file).open())
+  );
+  menu.addSeparator();
+  addOpenItems(menu, app, task);
+  menu.showAtMouseEvent(evt);
+}
+function addOpenItems(menu, app, task) {
+  const open = (newTab) => {
+    if (task.kind === "inline" && task.line != null) {
+      void app.workspace.getLeaf(newTab).openFile(task.file, { eState: { line: task.line } });
+    } else {
+      void app.workspace.openLinkText(task.file.path, "", newTab);
+    }
+  };
+  menu.addItem((item) => item.setTitle("Open note").setIcon("file").onClick(() => open(false)));
+  menu.addItem(
+    (item) => item.setTitle("Open in new tab").setIcon("file-plus").onClick(() => open(true))
+  );
+}
+function sameValue(a, b) {
+  return a.trim().toLowerCase() === b.trim().toLowerCase();
+}
+function statusOptions(app, settings, current) {
+  var _a, _b;
+  const done = splitFieldList(settings.doneStatuses);
+  const options = tasknotesStatuses(app);
+  if (options.length === 0) {
+    const fallback = [
+      "open",
+      "in-progress",
+      ...settings.statusStyles.map((s) => s.status),
+      (_a = done[0]) != null ? _a : "done",
+      (_b = splitFieldList(settings.cancelledStatuses)[0]) != null ? _b : "cancelled"
+    ];
+    for (const value of fallback) {
+      if (value.trim() && !options.some((o) => sameValue(o.value, value))) {
+        options.push({ value: value.trim(), label: value.trim() });
+      }
+    }
+  }
+  for (const opt of options) {
+    if (!opt.isCompleted) opt.isCompleted = done.some((d) => sameValue(d, opt.value));
+  }
+  if (current && !options.some((o) => sameValue(o.value, current))) {
+    options.push({ value: current, label: current });
+  }
+  return options;
+}
+function priorityOptions(app, current) {
+  const options = tasknotesPriorities(app);
+  if (options.length === 0) {
+    for (const value of ["high", "normal", "low"]) options.push({ value, label: value });
+    options.push({ value: "", label: "(clear)" });
+  }
+  if (current && !options.some((o) => sameValue(o.value, current))) {
+    options.push({ value: current, label: current });
+  }
+  return options;
+}
+function addChoiceItem(menu, app, choice) {
+  menu.addItem((item) => {
+    item.setTitle(choice.title).setIcon(choice.icon);
+    const withSubmenu = item;
+    if (typeof withSubmenu.setSubmenu === "function") {
+      const sub = withSubmenu.setSubmenu();
+      for (const opt of choice.options) {
+        sub.addItem(
+          (subItem) => subItem.setTitle(opt.label).setChecked(sameValue(opt.value, choice.current)).onClick(() => choice.onPick(opt))
+        );
+      }
+    } else {
+      item.onClick(() => new ChoiceModal(app, choice).open());
+    }
+  });
+}
+var ChoiceModal = class extends import_obsidian4.FuzzySuggestModal {
+  constructor(app, choice) {
+    super(app);
+    this.choice = choice;
+    this.setPlaceholder(choice.title);
+  }
+  getItems() {
+    return this.choice.options;
+  }
+  getItemText(item) {
+    return item.label;
+  }
+  renderSuggestion(match, el) {
+    if (match.item.color) {
+      const dot = el.createSpan({ cls: "tg-choice-dot" });
+      dot.style.background = match.item.color;
+    }
+    super.renderSuggestion(match, el);
+    if (sameValue(match.item.value, this.choice.current)) el.createSpan({ text: " \u2713" });
+  }
+  onChooseItem(item) {
+    this.choice.onPick(item);
+  }
+};
+function touchModified(app, fm) {
+  const key = tasknotesField(app, "dateModified");
+  if (key in fm) fm[key] = (0, import_obsidian4.moment)().format();
+}
+async function setField(app, file, key, value) {
+  try {
+    await app.fileManager.processFrontMatter(file, (fm) => {
+      if (value == null || value === "") delete fm[key];
+      else fm[key] = value;
+      touchModified(app, fm);
+    });
+  } catch (err) {
+    new import_obsidian4.Notice(`TaskNotes Gantt: couldn't update ${file.basename}: ${String(err)}`);
+  }
+}
+async function setStatus(app, settings, file, opt) {
+  const statusKey = tasknotesField(app, "status");
+  const completedKey = tasknotesField(app, "completedDate");
+  try {
+    await app.fileManager.processFrontMatter(file, (fm) => {
+      fm[statusKey] = opt.value;
+      if (opt.isCompleted) {
+        if (!fm[completedKey]) fm[completedKey] = (0, import_obsidian4.moment)().format("YYYY-MM-DD");
+      } else if (completedKey in fm) {
+        delete fm[completedKey];
+      }
+      touchModified(app, fm);
+    });
+  } catch (err) {
+    new import_obsidian4.Notice(`TaskNotes Gantt: couldn't update ${file.basename}: ${String(err)}`);
+  }
+}
+var DateModal = class extends import_obsidian4.Modal {
+  constructor(app, label, current, onSave) {
+    super(app);
+    this.label = label;
+    this.current = current;
+    this.onSave = onSave;
+  }
+  onOpen() {
+    this.titleEl.setText(this.label);
+    const datePart = this.current.slice(0, 10);
+    const timePart = /^\d{4}-\d{2}-\d{2}T/.test(this.current) ? this.current.slice(10) : "";
+    let value = /^\d{4}-\d{2}-\d{2}$/.test(datePart) ? datePart : "";
+    const input = this.contentEl.createEl("input", { type: "date", cls: "tg-date-input" });
+    input.value = value;
+    input.addEventListener("input", () => value = input.value);
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") save();
+    });
+    const save = () => {
+      if (!value) return;
+      this.onSave(value + timePart);
+      this.close();
+    };
+    new import_obsidian4.Setting(this.contentEl).addButton((b) => b.setButtonText("Save").setCta().onClick(save)).addButton(
+      (b) => b.setButtonText("Clear").setWarning().onClick(() => {
+        this.onSave(null);
+        this.close();
+      })
+    ).addButton((b) => b.setButtonText("Cancel").onClick(() => this.close()));
+    window.setTimeout(() => input.focus(), 0);
+  }
+  onClose() {
+    this.contentEl.empty();
+  }
+};
+function isScalar(v) {
+  return v === null || ["string", "number", "boolean"].includes(typeof v);
+}
+var PropertiesModal = class extends import_obsidian4.Modal {
+  constructor(app, file) {
+    super(app);
+    this.file = file;
+    this.edits = /* @__PURE__ */ new Map();
+  }
+  onOpen() {
+    var _a, _b;
+    this.titleEl.setText(`Properties: ${this.file.basename}`);
+    const fm = (_b = (_a = this.app.metadataCache.getFileCache(this.file)) == null ? void 0 : _a.frontmatter) != null ? _b : {};
+    const { contentEl } = this;
+    contentEl.addClass("tg-props-modal");
+    for (const [key, value] of Object.entries(fm)) {
+      if (key === "position") continue;
+      const setting = new import_obsidian4.Setting(contentEl).setName(key);
+      if (isScalar(value)) {
+        setting.addText(
+          (t) => t.setValue(value == null ? "" : String(value)).onChange((v) => this.edits.set(key, v))
+        );
+      } else {
+        setting.setDesc(Array.isArray(value) ? value.map(String).join(", ") : JSON.stringify(value));
+        setting.descEl.addClass("tg-props-readonly");
+      }
+    }
+    let newKey = "";
+    let newValue = "";
+    new import_obsidian4.Setting(contentEl).setName("Add property").addText((t) => t.setPlaceholder("name").onChange((v) => newKey = v.trim())).addText((t) => t.setPlaceholder("value").onChange((v) => newValue = v));
+    contentEl.createDiv({
+      cls: "setting-item-description",
+      text: "Emptying a value removes that property. Lists are edited in the note."
+    });
+    new import_obsidian4.Setting(contentEl).addButton(
+      (b) => b.setButtonText("Save").setCta().onClick(async () => {
+        if (newKey) this.edits.set(newKey, newValue);
+        await this.save(fm);
+        this.close();
+      })
+    ).addButton((b) => b.setButtonText("Cancel").onClick(() => this.close()));
+  }
+  async save(original) {
+    if (this.edits.size === 0) return;
+    try {
+      await this.app.fileManager.processFrontMatter(this.file, (fm) => {
+        for (const [key, raw] of this.edits) {
+          if (raw.trim() === "") {
+            delete fm[key];
+            continue;
+          }
+          fm[key] = coerce(raw, original[key]);
+        }
+        touchModified(this.app, fm);
+      });
+    } catch (err) {
+      new import_obsidian4.Notice(`TaskNotes Gantt: couldn't update ${this.file.basename}: ${String(err)}`);
+    }
+  }
+  onClose() {
+    this.contentEl.empty();
+  }
+};
+function coerce(raw, original) {
+  const text = raw.trim();
+  if (typeof original === "number" && text !== "" && !isNaN(Number(text))) return Number(text);
+  if (typeof original === "boolean" && /^(true|false)$/i.test(text)) return text.toLowerCase() === "true";
+  return raw;
+}
+
 // src/main.ts
-var TasknotesGanttPlugin = class extends import_obsidian4.Plugin {
+var TasknotesGanttPlugin = class extends import_obsidian5.Plugin {
   constructor() {
     super(...arguments);
     this.settings = DEFAULT_SETTINGS;
+    /** Open Gantt layouts inside Bases, redrawn when settings change. */
+    this.basesViews = /* @__PURE__ */ new Set();
   }
   async onload() {
     await this.loadSettings();
+    setChartHooks({
+      statusAppearance: (app) => buildStatusAppearance(app, this.settings),
+      onTaskContextMenu: (task, evt) => showTaskMenu(this.app, this.settings, task, evt)
+    });
     this.registerView(VIEW_TYPE_TASKNOTES_GANTT, (leaf) => new TasknotesGanttView(leaf, this));
     if (typeof this.registerBasesView === "function") {
       this.registerBasesView(GANTT_BASES_VIEW_ID, {
@@ -1273,7 +1750,7 @@ var TasknotesGanttPlugin = class extends import_obsidian4.Plugin {
         if (!file) return false;
         if (!checking) {
           void navigator.clipboard.writeText(this.buildGanttUri(file));
-          new import_obsidian4.Notice("TaskNotes Gantt: link copied to clipboard");
+          new import_obsidian5.Notice("TaskNotes Gantt: link copied to clipboard");
         }
         return true;
       }
@@ -1288,7 +1765,7 @@ var TasknotesGanttPlugin = class extends import_obsidian4.Plugin {
       if (parentName) {
         file = this.resolveNote(parentName);
         if (!file) {
-          new import_obsidian4.Notice(`TaskNotes Gantt: note "${parentName}" not found`);
+          new import_obsidian5.Notice(`TaskNotes Gantt: note "${parentName}" not found`);
           return;
         }
       } else {
@@ -1304,9 +1781,9 @@ var TasknotesGanttPlugin = class extends import_obsidian4.Plugin {
   resolveNote(name) {
     const cleaned = name.replace(/^\[\[|\]\]$/g, "").split("|")[0].trim();
     const byLink = this.app.metadataCache.getFirstLinkpathDest(cleaned, "");
-    if (byLink instanceof import_obsidian4.TFile) return byLink;
+    if (byLink instanceof import_obsidian5.TFile) return byLink;
     const byPath = this.app.vault.getAbstractFileByPath(cleaned);
-    return byPath instanceof import_obsidian4.TFile ? byPath : null;
+    return byPath instanceof import_obsidian5.TFile ? byPath : null;
   }
   /** Build an obsidian:// link that opens this view scoped to the given note. */
   buildGanttUri(file) {
@@ -1329,7 +1806,9 @@ var TasknotesGanttPlugin = class extends import_obsidian4.Plugin {
     return leaf.view instanceof TasknotesGanttView ? leaf.view : null;
   }
   async loadSettings() {
+    var _a;
     this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
+    this.settings.statusStyles = ((_a = this.settings.statusStyles) != null ? _a : []).map((s) => ({ ...s }));
   }
   async saveSettings() {
     await this.saveData(this.settings);
@@ -1337,5 +1816,6 @@ var TasknotesGanttPlugin = class extends import_obsidian4.Plugin {
       const view = leaf.view;
       if (view instanceof TasknotesGanttView) view.refresh();
     }
+    for (const view of this.basesViews) if (view.data) view.onDataUpdated();
   }
 };

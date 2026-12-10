@@ -34,7 +34,7 @@ For each task it determines:
 | **Start** | `scheduled`, `scheduled date`, `start`, `startDate` → falls back to `date created` / `created date` / `dateCreated` |
 | **End** | `due`, `end`, `endDate`, `deadline` → for done tasks falls back to `completedDate` / `date modified`; for open tasks the bar runs to **today** (drawn with a dashed edge to show the end is inferred) |
 | **Group** | first entry in `projects` (wikilinks are resolved to a display name, e.g. `Example Project Overview`) |
-| **Bar color** | `status` — using the **exact color you configured in TaskNotes** (read from its `customStatuses`); falls back to built-in colors if TaskNotes isn't installed. Overdue tasks get a red outline |
+| **Bar color** | `status` — a rule from **Status appearance** in the settings if you made one, otherwise the **exact color you configured in TaskNotes** (read from its `customStatuses`), otherwise built-in colors. Custom statuses with no color get one of their own. Overdue tasks get a red outline |
 | **Priority** | shown as a symbol before the task name (⏫ / 🔺 / 🔸 / 🔻 / ⏬), tinted with the TaskNotes priority color |
 | **Row tint** | nesting depth in a parent-scoped tree (each level a distinct color) |
 
@@ -144,8 +144,41 @@ Dates for the bars are still resolved from frontmatter using the field mappings 
 - **TaskNotes-aware colors** — bars use the exact status colors configured in TaskNotes; priority symbols use TaskNotes priority colors.
 - **Live updates** — the chart refreshes automatically when your notes change.
 - **Click to open** — clicking a task name or its bar opens the note (Ctrl/Cmd-click opens in a new tab; inline tasks open at their line).
+- **Right-click to edit** — change a task's status, priority, scheduled or due date, or any other property without opening the note (see below).
+- **Status appearance** — give any status its own color and a solid, striped or outline bar, so similar statuses (e.g. *Planning* and *Unsorted*) are easy to tell apart.
 - **Today marker** — a red vertical line marks the current date.
 - **Configurable** — task tag, task folder, all frontmatter field names, and status values can be changed in the plugin settings, so it adapts to your TaskNotes configuration.
+
+## Editing tasks from the chart
+
+Right-click a task's row or bar (in the standalone view or a Bases layout) for a menu:
+
+| Item | What it does |
+| --- | --- |
+| **Status: …** | Pick from your TaskNotes statuses, in their TaskNotes order; the current one is ticked. Choosing a completed status also sets `completedDate` to today, and moving back to an open status removes it, as TaskNotes does. Recurring tasks don't offer completed statuses: complete those per occurrence in TaskNotes. |
+| **Priority: …** | Pick from your TaskNotes priorities, most urgent first. |
+| **Scheduled: …** / **Due: …** | Opens a date picker. **Clear** removes the property. A time already on the value (`2026-06-04T09:30`) is kept. |
+| **Edit properties…** | A form with every single-value property of the note. Change a value, empty it to remove it, or add a new property. List properties (`projects`, `contexts`, `tags`, …) are shown but edited in the note itself. |
+| **Open note** / **Open in new tab** | |
+
+Changes are written to the note's frontmatter using the property names from your TaskNotes **field mapping**, so renamed properties (e.g. `status` → `task-status`) are respected. `dateModified` is updated when the note already has it. Without TaskNotes installed, the menus fall back to `open`, `in-progress`, your status-appearance statuses, and the first done/cancelled status, and to `high` / `normal` / `low` priorities.
+
+Inline checkbox tasks only offer the open items, since their state lives in the note body.
+
+## Status appearance
+
+Under **Settings → TaskNotes Gantt Chart → Status appearance**:
+
+- **Add status** adds a rule: type the status value as written in frontmatter (not case-sensitive), pick a color, and choose a bar pattern:
+  - **Solid**: a filled bar
+  - **Striped**: a filled bar with diagonal stripes
+  - **Outline**: a hollow bar with a colored border
+
+  Each rule shows a preview of its bar and status pill.
+- **Add statuses from TaskNotes** adds a rule for every TaskNotes status that doesn't have one yet, starting from its TaskNotes color, so you only need to adjust the ones that clash.
+- **Auto-color custom statuses** (on by default) gives a status that has no color from a rule or from TaskNotes a color of its own, instead of the same gray as open tasks.
+
+A rule always wins over the TaskNotes color. The color also tints the status pill in Bases table columns. When a Bases layout colors bars by group, the bar keeps the group color but still shows the status's stripes or outline.
 
 ## Commands
 
@@ -200,6 +233,8 @@ git push origin 0.9.0
 | Show completed tasks | On | Include done/cancelled tasks |
 | Sub-project depth | `3` | Levels of sub-projects to follow below a parent note (1–6) |
 | Include inline checkbox tasks | On | Pull inline `- [ ]` tasks (with Dataview dates) from note bodies in the parent-scoped view |
+| Status appearance | *(no rules)* | Per-status color and bar pattern; see [Status appearance](#status-appearance) |
+| Auto-color custom statuses | On | Give uncolored custom statuses their own color |
 
 ## License
 

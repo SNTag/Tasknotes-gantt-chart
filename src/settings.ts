@@ -25,6 +25,20 @@ export interface TasknotesGanttSettings {
 	showCompleted: boolean;
 	/** In the parent-scoped view, also pull inline checkbox tasks from note bodies. */
 	includeInlineTasks: boolean;
+	/** Per-status color and bar pattern; wins over the TaskNotes status color. */
+	statusStyles: StatusStyle[];
+	/** Give statuses with no configured color their own color instead of plain gray. */
+	autoColorStatuses: boolean;
+}
+
+export type BarPattern = "solid" | "striped" | "outline";
+
+export interface StatusStyle {
+	/** Status value as written in frontmatter (matched case-insensitively). */
+	status: string;
+	/** Hex color. */
+	color: string;
+	pattern: BarPattern;
 }
 
 export type ZoomLevel = "day" | "week" | "month";
@@ -49,6 +63,8 @@ export const DEFAULT_SETTINGS: TasknotesGanttSettings = {
 	maxDepth: 3,
 	showCompleted: true,
 	includeInlineTasks: true,
+	statusStyles: [],
+	autoColorStatuses: true,
 };
 
 export function splitFieldList(value: string): string[] {
