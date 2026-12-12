@@ -3,12 +3,22 @@ import { DEFAULT_SETTINGS, TasknotesGanttSettings } from "./settings";
 import { TasknotesGanttSettingTab } from "./settingsTab";
 import { TasknotesGanttView, VIEW_TYPE_TASKNOTES_GANTT } from "./view";
 import { GANTT_BASES_VIEW_ID, GanttBasesView, ganttBasesOptions } from "./basesView";
+import { setChartHooks } from "./render";
+import { buildStatusAppearance } from "./statusStyle";
+import { showTaskMenu } from "./taskMenu";
 
 export default class TasknotesGanttPlugin extends Plugin {
 	settings: TasknotesGanttSettings = DEFAULT_SETTINGS;
+	/** Open Gantt layouts inside Bases, redrawn when settings change. */
+	basesViews = new Set<GanttBasesView>();
 
 	async onload(): Promise<void> {
 		await this.loadSettings();
+
+		setChartHooks({
+			statusAppearance: (app) => buildStatusAppearance(app, this.settings),
+			onTaskContextMenu: (task, evt) => showTaskMenu(this.app, this.settings, task, evt),
+		});
 
 		this.registerView(VIEW_TYPE_TASKNOTES_GANTT, (leaf) => new TasknotesGanttView(leaf, this));
 
@@ -120,6 +130,8 @@ export default class TasknotesGanttPlugin extends Plugin {
 
 	async loadSettings(): Promise<void> {
 		this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
+		// Copy so edits never mutate the shared default array.
+		this.settings.statusStyles = (this.settings.statusStyles ?? []).map((s) => ({ ...s }));
 	}
 
 	async saveSettings(): Promise<void> {
@@ -128,5 +140,7 @@ export default class TasknotesGanttPlugin extends Plugin {
 			const view = leaf.view;
 			if (view instanceof TasknotesGanttView) view.refresh();
 		}
+		// Skip views Bases hasn't handed data to yet.
+		for (const view of this.basesViews) if (view.data) view.onDataUpdated();
 	}
 }

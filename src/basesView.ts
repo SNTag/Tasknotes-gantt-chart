@@ -45,6 +45,12 @@ export class GanttBasesView extends BasesView {
 		super(controller);
 		this.plugin = plugin;
 		this.rootEl = containerEl.createDiv({ cls: "tg-chart tg-bases" });
+		// Lets a settings change (e.g. a status color) redraw open Bases charts.
+		plugin.basesViews.add(this);
+	}
+
+	onunload(): void {
+		this.plugin.basesViews.delete(this);
 	}
 
 	onDataUpdated(): void {

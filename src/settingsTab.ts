@@ -1,6 +1,8 @@
-import { App, PluginSettingTab, Setting } from "obsidian";
+import { App, Notice, PluginSettingTab, Setting } from "obsidian";
 import type TasknotesGanttPlugin from "./main";
-import { DEFAULT_SETTINGS, ZoomLevel } from "./settings";
+import { BarPattern, DEFAULT_SETTINGS, StatusStyle, ZoomLevel } from "./settings";
+import { applyBarAppearance, applyPillAppearance } from "./statusStyle";
+import { tasknotesStatuses } from "./tasknotesData";
 
 export class TasknotesGanttSettingTab extends PluginSettingTab {
 	private plugin: TasknotesGanttPlugin;
@@ -102,6 +104,8 @@ export class TasknotesGanttSettingTab extends PluginSettingTab {
 					})
 			);
 
+		this.displayStatusAppearance(containerEl);
+
 		new Setting(containerEl).setName("View defaults").setHeading();
 
 		new Setting(containerEl)
@@ -163,6 +167,122 @@ export class TasknotesGanttSettingTab extends PluginSettingTab {
 					this.plugin.settings.includeInlineTasks = value;
 					await this.plugin.saveSettings();
 				})
+			);
+	}
+
+	/** Per-status color and bar pattern rules, with a live preview of each. */
+	private displayStatusAppearance(containerEl: HTMLElement): void {
+		const settings = this.plugin.settings;
+		new Setting(containerEl)
+			.setName("Status appearance")
+			.setDesc(
+				"Give a status its own color and bar pattern. A rule here wins over the status color set in TaskNotes."
+			)
+			.setHeading();
+
+		new Setting(containerEl)
+			.setName("Auto-color custom statuses")
+			.setDesc(
+				"Statuses with no color from a rule or from TaskNotes get a distinct color of their own instead of plain gray."
+			)
+			.addToggle((toggle) =>
+				toggle.setValue(settings.autoColorStatuses).onChange(async (value) => {
+					settings.autoColorStatuses = value;
+					await this.plugin.saveSettings();
+				})
+			);
+
+		const patterns: Record<BarPattern, string> = {
+			solid: "Solid",
+			striped: "Striped",
+			outline: "Outline",
+		};
+
+		settings.statusStyles.forEach((rule, index) => {
+			const setting = new Setting(containerEl).setClass("tg-status-rule");
+			const preview = setting.nameEl.createDiv({ cls: "tg-status-preview" });
+			const drawPreview = () => {
+				preview.empty();
+				const bar = preview.createDiv({ cls: "tg-bar tg-status-other tg-preview-bar" });
+				applyBarAppearance(bar, rule);
+				const pill = preview.createSpan({
+					cls: "tg-status-pill tg-status-other",
+					text: rule.status || "status",
+				});
+				applyPillAppearance(pill, rule);
+			};
+			drawPreview();
+
+			const save = async () => {
+				drawPreview();
+				await this.plugin.saveSettings();
+			};
+			setting
+				.addText((text) =>
+					text
+						.setPlaceholder("status value")
+						.setValue(rule.status)
+						.onChange(async (value) => {
+							rule.status = value.trim();
+							await save();
+						})
+				)
+				.addColorPicker((picker) =>
+					picker.setValue(rule.color).onChange(async (value) => {
+						rule.color = value;
+						await save();
+					})
+				)
+				.addDropdown((dropdown) =>
+					dropdown
+						.addOptions(patterns)
+						.setValue(rule.pattern)
+						.onChange(async (value) => {
+							rule.pattern = value as BarPattern;
+							await save();
+						})
+				)
+				.addExtraButton((button) =>
+					button
+						.setIcon("trash")
+						.setTooltip("Remove")
+						.onClick(async () => {
+							settings.statusStyles.splice(index, 1);
+							await this.plugin.saveSettings();
+							this.display();
+						})
+				);
+		});
+
+		new Setting(containerEl)
+			.addButton((button) =>
+				button.setButtonText("Add status").onClick(async () => {
+					settings.statusStyles.push({ status: "", color: "#8a5cf5", pattern: "solid" });
+					await this.plugin.saveSettings();
+					this.display();
+				})
+			)
+			.addButton((button) =>
+				button
+					.setButtonText("Add statuses from TaskNotes")
+					.setTooltip("Adds a rule for each TaskNotes status that doesn't have one yet, starting from its TaskNotes color.")
+					.onClick(async () => {
+						const have = new Set(settings.statusStyles.map((r) => r.status.toLowerCase()));
+						const added: StatusStyle[] = tasknotesStatuses(this.app)
+							.filter((st) => !have.has(st.value.toLowerCase()))
+							.map((st) => ({
+								status: st.value,
+								color: st.color ?? "#888888",
+								pattern: "solid" as BarPattern,
+							}));
+						if (added.length === 0) {
+							new Notice("No new TaskNotes statuses to add.");
+							return;
+						}
+						settings.statusStyles.push(...added);
+						await this.plugin.saveSettings();
+						this.display();
+					})
 			);
 	}
 }

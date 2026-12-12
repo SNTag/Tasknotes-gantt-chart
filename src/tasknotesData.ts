@@ -11,11 +11,15 @@ import type { App } from "obsidian";
 
 interface StatusConfig {
 	value?: string;
+	label?: string;
 	color?: string;
+	isCompleted?: boolean;
+	order?: number;
 }
 
 interface PriorityConfig {
 	value?: string;
+	label?: string;
 	color?: string;
 	weight?: number;
 }
@@ -108,4 +112,49 @@ export function priorityVisual(priority: string, map: Map<string, PriorityVisual
 	const fromConfig = map.get(key);
 	if (fromConfig) return fromConfig;
 	return { symbol: NAME_SYMBOLS[key] ?? "" };
+}
+
+/** A status or priority the user can pick from the task menu. */
+export interface ChoiceOption {
+	value: string;
+	label: string;
+	color?: string;
+	/** Statuses only: counts as done in TaskNotes. */
+	isCompleted?: boolean;
+}
+
+/** TaskNotes statuses in their configured order (empty when TaskNotes isn't installed). */
+export function tasknotesStatuses(app: App): ChoiceOption[] {
+	const statuses = (tasknotesSettings(app)?.customStatuses as StatusConfig[] | undefined) ?? [];
+	return statuses
+		.filter((st) => st?.value)
+		.slice()
+		.sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+		.map((st) => ({
+			value: String(st.value),
+			label: String(st.label || st.value),
+			color: st.color,
+			isCompleted: st.isCompleted === true,
+		}));
+}
+
+/** TaskNotes priorities, most urgent first (empty when TaskNotes isn't installed). */
+export function tasknotesPriorities(app: App): ChoiceOption[] {
+	const priorities = (tasknotesSettings(app)?.customPriorities as PriorityConfig[] | undefined) ?? [];
+	return priorities
+		.filter((p) => p?.value)
+		.slice()
+		.sort((a, b) => (b.weight ?? 0) - (a.weight ?? 0))
+		.map((p) => ({ value: String(p.value), label: String(p.label || p.value), color: p.color }));
+}
+
+/**
+ * The frontmatter key TaskNotes uses for one of its fields (`status`, `due`,
+ * `completedDate`, ...). Users can rename these in TaskNotes; falls back to
+ * the field's own name.
+ */
+export function tasknotesField(app: App, field: string): string {
+	const mapping = tasknotesSettings(app)?.fieldMapping as Record<string, unknown> | undefined;
+	const mapped = mapping?.[field];
+	return typeof mapped === "string" && mapped.trim() ? mapped : field;
 }

@@ -1,12 +1,29 @@
 import type { App, TFile } from "obsidian";
 import { ZoomLevel, ZOOM_PX_PER_DAY } from "./settings";
 import { GanttTask, addDays, daysBetween, startOfDay } from "./tasks";
+import { PriorityVisual, buildPriorityMap, priorityVisual } from "./tasknotesData";
 import {
-	PriorityVisual,
-	buildPriorityMap,
-	buildStatusColorMap,
-	priorityVisual,
-} from "./tasknotesData";
+	StatusAppearanceResolver,
+	applyBarAppearance,
+	applyPillAppearance,
+} from "./statusStyle";
+
+/**
+ * Plugin-level behavior every chart shares, set once by the plugin so the
+ * standalone view and the Bases layouts don't each have to pass it along.
+ */
+export interface ChartHooks {
+	/** Builds the status color/pattern lookup for one render. */
+	statusAppearance?: (app: App) => StatusAppearanceResolver;
+	/** Right-click on a task row or bar. */
+	onTaskContextMenu?: (task: GanttTask, evt: MouseEvent) => void;
+}
+
+let chartHooks: ChartHooks = {};
+
+export function setChartHooks(hooks: ChartHooks): void {
+	chartHooks = hooks;
+}
 
 export interface RenderOptions {
 	zoom: ZoomLevel;
@@ -164,7 +181,8 @@ export function renderGroupedGantt(
 	const { pxPerDay, columns } = opts;
 	const metaWidth = columns.reduce((sum, c) => sum + c.width, 0);
 	const today = startOfDay(new Date());
-	const statusColors = buildStatusColorMap(app);
+	const statusAppearance: StatusAppearanceResolver =
+		chartHooks.statusAppearance?.(app) ?? (() => ({ pattern: "solid" }));
 	const priorityMap = buildPriorityMap(app);
 
 	let min = tasks[0].start;
@@ -229,7 +247,7 @@ export function renderGroupedGantt(
 			renderTaskRow(app, table, task, columns, rangeStart, today, pxPerDay, timelineWidth, {
 				depthColor: group.color,
 				barColor: opts.barsByGroup ? group.color : undefined,
-				statusColors,
+				statusAppearance,
 				priorityMap,
 			});
 		}
@@ -282,8 +300,8 @@ interface RowVisuals {
 	depthColor?: string;
 	/** Overrides the status color as the bar fill. */
 	barColor?: string;
-	/** TaskNotes status value -> color. */
-	statusColors: Map<string, string>;
+	/** Status value -> color and bar pattern. */
+	statusAppearance: StatusAppearanceResolver;
 	/** TaskNotes priority value -> symbol/color. */
 	priorityMap: Map<string, PriorityVisual>;
 }
@@ -307,6 +325,15 @@ function renderTaskRow(
 	if (task.kind === "inline") row.addClass("tg-inline");
 
 	const prio = priorityVisual(task.priority, visuals.priorityMap);
+	const look = visuals.statusAppearance(task.status, task.statusKind);
+
+	const onContextMenu = chartHooks.onTaskContextMenu;
+	if (onContextMenu) {
+		row.addEventListener("contextmenu", (evt) => {
+			evt.preventDefault();
+			onContextMenu(task, evt);
+		});
+	}
 
 	// Open the note — at the task's line for inline checkbox tasks.
 	const openTask = (evt: MouseEvent): void => {
@@ -339,10 +366,11 @@ function renderTaskRow(
 				openTask(evt);
 			});
 		} else if (col.kind === "status") {
-			cell.createSpan({
+			const pill = cell.createSpan({
 				cls: `tg-status-pill tg-status-${task.statusKind}`,
 				text: col.value(task),
 			});
+			applyPillAppearance(pill, look);
 		} else {
 			cell.setText(col.value(task));
 		}
@@ -368,12 +396,9 @@ function renderTaskRow(
 	});
 	bar.style.left = `${left}px`;
 	bar.style.width = `${width}px`;
-	// Bar is colored by status, using the exact TaskNotes status color when available.
-	const barColor = visuals.barColor ?? visuals.statusColors.get(task.status.toLowerCase());
-	if (barColor) {
-		bar.addClass("tg-bar-colored");
-		bar.style.background = barColor;
-	}
+	// Bar color comes from the status (or the group, when bars are colored by
+	// group); the pattern always comes from the status.
+	applyBarAppearance(bar, look, visuals.barColor);
 	bar.setAttr(
 		"aria-label",
 		`${task.title}\n${formatDate(task.start)} → ${formatDate(task.end)}${
